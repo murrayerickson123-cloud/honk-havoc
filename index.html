@@ -152,6 +152,8 @@ input{accent-color:#b65c3a}
 #lobby textarea{font-size:14px;margin:9px 0 4px;letter-spacing:0}
 #lobby textarea[rows="1"]{text-align:center;font-size:23px;letter-spacing:.13em}
 #joinCode{text-transform:uppercase}
+#freeMouse{display:flex;width:100%;margin:10px auto 0;font-size:clamp(14px,3vh,20px);white-space:normal}
+#freeMouse[hidden]{display:none}
 #shareBox #copyBtn{color:#dfb781;margin-top:0}
 #lobby .privacy{font-size:13px;color:#b8aca0;line-height:1.45;margin:10px 0 0}
 #roster,#pauseInfo{font-size:14px;color:#e9bf8e;letter-spacing:.05em}
@@ -360,7 +362,7 @@ input{accent-color:#b65c3a}
 <button id="pairBtn" class="onlineButton">ACCEPT INVITATION</button>
 <button id="leaveDirect" class="textbtn">BACK TO ROOMS</button>
 </div>
-<div id="shareBox" hidden><textarea id="shareCode" rows="1" readonly aria-label="Your room code"></textarea><button id="copyBtn" class="textbtn">COPY CODE</button></div>
+<div id="shareBox" hidden><textarea id="shareCode" rows="1" readonly aria-label="Your room code"></textarea><button id="copyBtn" class="textbtn">COPY CODE</button><input id="inviteURL" aria-label="Private invite link" style="font-size:12px;letter-spacing:0;margin-bottom:7px" readonly hidden></div>
 <div id="roster"></div>
 <button id="enterRoom" class="primary" hidden>ENTER PARK</button>
 <button id="disconnect" class="textbtn" hidden>LEAVE ROOM</button>
@@ -401,6 +403,7 @@ input{accent-color:#b65c3a}
 <p id="lockHint" role="status" hidden></p>
 <div id="error" hidden></div>
 <button id="confirm" class="primary">RESUME</button>
+<button id="freeMouse" class="onlineButton" hidden>PLAY WITHOUT CAPTURE</button>
 <div id="extras"><button class="textbtn" id="toSettings">SETTINGS</button><button class="textbtn" id="toMenu">MAIN MENU</button></div>
 </section>
 </div>
@@ -87146,6 +87149,9 @@ function roomScene(s,status){
  ui.offerBtn.hidden=s==='offer';ui.shareBox.hidden=!['offer','answer','hosting'].includes(s);
  ui.enterRoom.hidden=!['hosting','guest'].includes(s);ui.disconnect.hidden=s==='choose'||s==='direct';
  ui.copyBtn.textContent=s==='hosting'?(location.protocol==='https:'?'COPY INVITE LINK':'COPY ROOM CODE'):'COPY PRIVATE CODE';
+ ui.inviteURL.hidden=s!=='hosting'||location.protocol!=='https:';
+ ui.inviteURL.value=ui.inviteURL.hidden?'':location.origin+location.pathname+'#join='+code;
+ ui.inviteURL.onclick=()=>ui.inviteURL.select();
  ui.roster.hidden=!code;
 }
 function lobby(msg='Host a park for up to four players or enter a friend’s room code.'){
@@ -87293,14 +87299,22 @@ function leavePlay(){
 }
 // Request during the initiating click, before constructing any 3D assets.
 // The clock and mouse input stay stopped until the browser grants capture.
-let pendingCapture=null,lastPointer='';
+let pendingCapture=null,lastPointer='',dragMode=false;
 document.addEventListener('pointerdown',e=>{lastPointer=e.pointerType||''},true);
 function captureFailed(request){
  if(!request||request!==pendingCapture)return;
  pendingCapture=null;locked=false;
  show(request.fresh?'capture':'paused');
  ui.lockHint.hidden=false;
- ui.lockHint.textContent='Mouse capture was blocked. Click again to retry. Open this page in its own Chrome or Edge tab and allow mouse capture.';
+ 
+ ui.lockHint.textContent='Mouse capture was blocked. Retry, or play without capture. Right-drag or use the arrow keys to look, left-click to fire, and press '+binding('KeyC')+' to aim.';
+ ui.freeMouse.hidden=false;
+ ui.freeMouse.onclick=()=>{
+   if(ui.freeMouse.hidden||pendingCapture)return;
+   ui.freeMouse.hidden=true;
+   dragMode=true;coarse=false;
+   request.begin();
+ };
 }
 function captureChanged(){
  const wasLocked=locked;
@@ -87316,7 +87330,7 @@ function capture(e,fresh,begin){
  SFX.init();
  const source=e?.pointerType||(e?.sourceCapabilities?.firesTouchEvents?'touch':lastPointer);
  if(source)coarse=source==='touch'||source==='pen';
- if(coarse){begin();return}
+ if(coarse||dragMode){begin();return}
  const request=pendingCapture={begin,fresh};
  if(document.pointerLockElement===canvas){captureChanged();return}
  if(!canvas.requestPointerLock){captureFailed(request);return}
@@ -87329,14 +87343,14 @@ function capture(e,fresh,begin){
 function resume(e){capture(e,false,playFrame)}
 function playFrame(){
  panel='';ui.overlay.hidden=true;ui.home.hidden=ui.tools.hidden=true;ui.hud.hidden=false;mode='playing';
- resetInputs();SFX.run(true);if(net&&!myID)net.broadcast({k:'freeze',paused:false});canvas.style.cursor='none';
+ resetInputs();SFX.run(true);if(net&&!myID)net.broadcast({k:'freeze',paused:false});canvas.style.cursor=dragMode&&!coarse?'crosshair':'none';
  ui.game.setAttribute('data-input',coarse?'touch':'mouse');
  lastTick=performance.now();cancelAnimationFrame(rafId);loop(lastTick);
 }
 function show(name){
  editing='';if(name==='settings')changeTab('view');ui.panel.dataset.page=name;
  showArchive(['paused','won','lost'].includes(name));
- panel=name;ui.overlay.hidden=false;ui.lobby.hidden=name!=='lobby';ui.confirm.hidden=name==='lobby';ui.pauseInfo.hidden=!(net&&name==='paused');if(net&&name==='paused')ui.pauseInfo.textContent=(myID?'Your friends are still playing.':'The whole park is paused.')+(code!=='DIRECT'?' Room '+code:'');ui.lockHint.hidden=true;
+ panel=name;ui.overlay.hidden=false;ui.lobby.hidden=name!=='lobby';ui.confirm.hidden=name==='lobby';ui.pauseInfo.hidden=!(net&&name==='paused');if(net&&name==='paused')ui.pauseInfo.textContent=(myID?'Your friends are still playing.':'The whole park is paused.')+(code!=='DIRECT'?' Room '+code:'');ui.lockHint.hidden=true;ui.freeMouse.hidden=true;ui.freeMouse.onclick=null;
  ui.heading.textContent=({lobby:'ONLINE CO-OP',capture:'MOUSE CAPTURE',paused:'PAUSED',instructions:'HOW TO PLAY',settings:'SETTINGS',lost:'GAME OVER',won:'YOU WIN!',error:'COULD NOT START'})[name];
  for(let id of ['settings','instructions','error'])ui[id].hidden=name!==id;
  ui.results.hidden=name!=='lost'&&name!=='won';
@@ -87366,7 +87380,7 @@ function back(e){
  panel='';ui.overlay.hidden=true;
 }
 function home(){
- mode='home';missionIndex=-1;resetLink();leavePlay();if(initialized){clearBoard();drawVista()}panel=returnPanel='';ui.home.hidden=ui.tools.hidden=false;ui.hud.hidden=ui.overlay.hidden=true;
+ mode='home';dragMode=false;missionIndex=-1;resetLink();leavePlay();if(initialized){clearBoard();drawVista()}panel=returnPanel='';ui.home.hidden=ui.tools.hidden=false;ui.hud.hidden=ui.overlay.hidden=true;
 }
 function launch(e){capture(e,true,beginGame)}
 function beginGame(){
@@ -87387,7 +87401,7 @@ ui.fullscreen.onclick=async()=>{
 document.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{SFX.init();SFX.play('click');b.blur()}));
 document.addEventListener('pointerlockchange',captureChanged);
 document.addEventListener('pointerlockerror',()=>captureFailed(pendingCapture));
-function suspend(){pendingCapture=null;pause()}
+function suspend(){if(pendingCapture)captureFailed(pendingCapture);pause()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()});
 addEventListener('blur',suspend);
 addEventListener('keydown',e=>{
@@ -87418,18 +87432,18 @@ document.addEventListener('mousemove',e=>{
 // A chorded mouse produces pointerdown only for its *first* pressed button.
 // mousedown and mouseup signal each button independently, including while scoped.
 function mouseDown(e){
- if(mode!=='playing'||!locked||coarse||expanded||e.sourceCapabilities?.firesTouchEvents)return;
+ if(mode!=='playing'||(!locked&&!dragMode)||coarse||expanded||e.sourceCapabilities?.firesTouchEvents||(dragMode&&e.target!==canvas))return;
  if(e.button===0){firing=true;shot()}
- if(e.button===2)pressAim();
+ if(e.button===2&&!dragMode)pressAim();
 }
 function mouseUp(e){
  if(e.button===0)firing=false;
- if(e.button===2&&settings.aimMode!=='toggle')aiming=false;
+ if(e.button===2&&!dragMode&&settings.aimMode!=='toggle')aiming=false;
 }
 document.addEventListener('mousedown',mouseDown);
 document.addEventListener('mouseup',mouseUp);
 canvas.addEventListener('wheel',e=>{
- if(mode!=='playing'||!locked||!e.deltaY)return;
+ if(mode!=='playing'||(!locked&&!dragMode)||!e.deltaY)return;
  e.preventDefault();
  if(expanded){zoom=clamp(zoom*(e.deltaY>0?.5:2),1,4);lastMap=-1;return}
  cycleGun(e.deltaY>0?1:-1)
@@ -87439,11 +87453,19 @@ canvas.addEventListener('contextmenu',e=>e.preventDefault());
 canvas.addEventListener('pointerdown',e=>{
  if(mode!=='playing')return;
  if(e.pointerType==='touch'){drag={id:e.pointerId,x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);return}
+ 
+ if(dragMode&&e.pointerType==='mouse'){
+   if(!expanded&&(e.button===0||e.button===2)){
+     drag={id:e.pointerId,x:e.clientX,y:e.clientY};
+     canvas.setPointerCapture(e.pointerId);
+   }
+   return;
+ }
  if(!locked||document.pointerLockElement!==canvas){pause();resume(e);return}
  if(e.pointerType!=='mouse')mouseDown(e);
 });
 canvas.addEventListener('pointermove',e=>{
- if(mode!=='playing'||e.pointerId!==drag?.id)return;
+ if(mode!=='playing'||expanded||hostPaused||e.pointerId!==drag?.id)return;
  look(e.clientX-drag.x,e.clientY-drag.y,true);drag.x=e.clientX;drag.y=e.clientY;
 });
 function release(e){
